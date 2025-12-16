@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>RabbitMQ Event Test</title>
+    <style>
+        body { font-family: Arial, sans-serif; margin: 20px; }
+        .container { max-width: 800px; margin: 0 auto; }
+        .log { background: #f5f5f5; padding: 10px; border-radius: 5px; margin: 10px 0; max-height: 400px; overflow-y: auto; }
+        .success { color: green; }
+        .error { color: red; }
+        .info { color: blue; }
+        button { margin: 5px; padding: 10px 15px; background: #007bff; color: white; border: none; border-radius: 3px; cursor: pointer; }
+        button:hover { background: #0056b3; }
+        button:disabled { background: #ccc; cursor: not-allowed; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>RabbitMQ Event Test</h1>
+        <p>This will test if events are being published to RabbitMQ when game actions occur.</p>
+        
+        <div>
+            <button id="connectBtn">Connect to Server</button>
+            <button id="createGameBtn" disabled>Create Game</button>
+            <button id="joinGameBtn" disabled>Join Game</button>
+            <button id="startGameBtn" disabled>Start Game</button>
+            <button id="rollDiceBtn" disabled>Roll Dice</button>
+            <button id="buyPropertyBtn" disabled>Buy Property</button>
+            <button id="endTurnBtn" disabled>End Turn</button>
+        </div>
+
+        <h3>Event Log:</h3>
+        <div id="log" class="log"></div>
+    </div>
+
+    <script src="https://cdn.socket.io/4.7.2/socket.io.min.js"></script>
+    <script>
+        const socket = io('http://localhost:3000');
+        const log = document.getElementById('log');
+        let gameId = null;
+        let userId = 1;
+
+        function addLog(message, type = 'info') {
+            const timestamp = new Date().toLocaleTimeString();
+            const logEntry = document.createElement('div');
+            logEntry.className = type;
+            logEntry.textContent = `[${timestamp}] ${message}`;
+            log.appendChild(logEntry);
+            log.scrollTop = log.scrollHeight;
+        }
+
+        socket.on('connect', () => {
+            addLog('Connected to server', 'success');
+            document.getElementById('connectBtn').disabled = true;
+            document.getElementById('createGameBtn').disabled = false;
+        });
+
+        socket.on('disconnect', () => {
+            addLog('Disconnected from server', 'error');
+            document.getElementById('connectBtn').disabled = false;
+            document.getElementById('createGameBtn').disabled = true;
+        });
+
+        socket.on('gameCreated', (data) => {
+            addLog(`Game created: ${JSON.stringify(data)}`, 'success');
+            gameId = data.gameId;
+            document.getElementById('joinGameBtn').disabled = false;
+        });
+
+        socket.on('playerJoined', (data) => {
+            addLog(`Player joined: ${JSON.stringify(data)}`, 'success');
+        });
+
+        socket.on('gameStarted', (data) => {
+            addLog(`Game started: ${JSON.stringify(data)}`, 'success');
+            document.getElementById('startGameBtn').disabled = true;
+            document.getElementById('rollDiceBtn').disabled = false;
+        });
+
+        socket.on('diceRolled', (data) => {
+            addLog(`Dice rolled: ${JSON.stringify(data)}`, 'success');
+            document.getElementById('endTurnBtn').disabled = false;
+        });
+
+        socket.on('propertyBought', (data) => {
+            addLog(`Property bought: ${JSON.stringify(data)}`, 'success');
+        });
+
+        socket.on('turnChanged', (data) => {
+            addLog(`Turn changed: ${JSON.stringify(data)}`, 'success');
+            document.getElementById('rollDiceBtn').disabled = false;
+            document.getElementById('endTurnBtn').disabled = true;
+        });
+
+        socket.on('error', (error) => {
+            addLog(`Error: ${JSON.stringify(error)}`, 'error');
+        });
+
+        document.getElementById('connectBtn').addEventListener('click', () => {
+            addLog('Connecting to server...', 'info');
+        });
+
+        document.getElementById('createGameBtn').addEventListener('click', () => {
+            addLog('Creating game...', 'info');
+            const gameId = Math.floor(Math.random() * 10000) + 1;
+            socket.emit('createGame', { gameId, hostUserId: userId });
+        });
+
+        document.getElementById('joinGameBtn').addEventListener('click', () => {
+            if (!gameId) {
+                addLog('No game ID available', 'error');
+                return;
+            }
+            addLog('Joining game...', 'info');
+            socket.emit('joinGame', { gameId, userId: userId + 1 });
+        });
+
+        document.getElementById('startGameBtn').addEventListener('click', () => {
+            if (!gameId) {
+                addLog('No game ID available', 'error');
+                return;
+            }
+            addLog('Starting game...', 'info');
+            socket.emit('startGame', { gameId, userId });
+        });
+
+        document.getElementById('rollDiceBtn').addEventListener('click', () => {
+            if (!gameId) {
+                addLog('No game ID available', 'error');
+                return;
+            }
+            addLog('Rolling dice...', 'info');
+            socket.emit('rollDice', { gameId, userId });
+        });
+
+        document.getElementById('buyPropertyBtn').addEventListener('click', () => {
+            if (!gameId) {
+                addLog('No game ID available', 'error');
+                return;
+            }
+            addLog('Buying property...', 'info');
+            socket.emit('buyProperty', { gameId, userId, propertyId: 1 });
+        });
+
+        document.getElementById('endTurnBtn').addEventListener('click', () => {
+            if (!gameId) {
+                addLog('No game ID available', 'error');
+                return;
+            }
+            addLog('Ending turn...', 'info');
+            socket.emit('endTurn', { gameId, userId });
+        });
+
+        addLog('Auto-connecting to server...', 'info');
+    </script>
+</body>
+</html> 

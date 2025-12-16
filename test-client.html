@@ -1,0 +1,406 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Monopoly Socket Test Client</title>
+    <script src="https://cdn.socket.io/4.7.4/socket.io.min.js"></script>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            max-width: 1200px;
+            margin: 0 auto;
+            padding: 20px;
+            background-color: #f5f5f5;
+        }
+        .container {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 20px;
+        }
+        .panel {
+            background: white;
+            padding: 20px;
+            border-radius: 8px;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+        }
+        .log {
+            background: #f8f9fa;
+            border: 1px solid #dee2e6;
+            border-radius: 4px;
+            padding: 10px;
+            height: 400px;
+            overflow-y: auto;
+            font-family: monospace;
+            font-size: 12px;
+        }
+        button {
+            background: #007bff;
+            color: white;
+            border: none;
+            padding: 8px 16px;
+            border-radius: 4px;
+            cursor: pointer;
+            margin: 5px;
+        }
+        button:hover {
+            background: #0056b3;
+        }
+        button:disabled {
+            background: #6c757d;
+            cursor: not-allowed;
+        }
+        input, select {
+            padding: 8px;
+            border: 1px solid #ddd;
+            border-radius: 4px;
+            margin: 5px;
+        }
+        .game-info {
+            background: #e9ecef;
+            padding: 10px;
+            border-radius: 4px;
+            margin: 10px 0;
+        }
+        .player {
+            display: inline-block;
+            margin: 5px;
+            padding: 5px 10px;
+            background: #007bff;
+            color: white;
+            border-radius: 4px;
+        }
+        .current-player {
+            background: #28a745;
+        }
+    </style>
+</head>
+<body>
+    <h1>Monopoly Socket Test Client</h1>
+    
+    <div class="container">
+        <div class="panel">
+            <h2>Connection & Game Management</h2>
+            <div>
+                <input type="text" id="serverUrl" value="http://localhost:3000" placeholder="Server URL">
+                <button onclick="connect()">Connect</button>
+                <button onclick="disconnect()">Disconnect</button>
+            </div>
+            
+            <div class="game-info">
+                <h3>Game Setup</h3>
+                <input type="number" id="gameId" value="1" placeholder="Game ID">
+                <input type="number" id="userId" value="1" placeholder="User ID">
+                <button onclick="createGame()">Create Game</button>
+                <button onclick="joinGame()">Join Game</button>
+                <button onclick="startGame()">Start Game</button>
+                <button onclick="leaveGame()">Leave Game</button>
+            </div>
+            
+            <div class="game-info">
+                <h3>Game Actions</h3>
+                <button onclick="rollDice()">Roll Dice</button>
+                <button onclick="endTurn()">End Turn</button>
+                <button onclick="buyProperty()">Buy Property</button>
+                <button onclick="takeChance()">Take Chance</button>
+                <button onclick="getGameState()">Get Game State</button>
+            </div>
+            
+            <div class="game-info">
+                <h3>Property Trading</h3>
+                <input type="number" id="propertyId" value="1" placeholder="Property ID">
+                <input type="number" id="targetUserId" value="2" placeholder="Target User ID">
+                <button onclick="tradeProperty()">Trade Property</button>
+            </div>
+        </div>
+        
+        <div class="panel">
+            <h2>Game State & Logs</h2>
+            <div id="gameState" class="game-info">
+                <h3>Current Game State</h3>
+                <div id="stateDisplay">Not connected</div>
+            </div>
+            <div>
+                <h3>Event Log</h3>
+                <div id="log" class="log"></div>
+                <button onclick="clearLog()">Clear Log</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        let socket = null;
+        let currentGameId = null;
+        let currentUserId = null;
+        let gameState = null;
+
+        function log(message) {
+            const logDiv = document.getElementById('log');
+            const timestamp = new Date().toLocaleTimeString();
+            logDiv.innerHTML += `[${timestamp}] ${message}\n`;
+            logDiv.scrollTop = logDiv.scrollHeight;
+        }
+
+        function clearLog() {
+            document.getElementById('log').innerHTML = '';
+        }
+
+        function updateStateDisplay() {
+            const stateDiv = document.getElementById('stateDisplay');
+            if (!gameState) {
+                stateDiv.innerHTML = 'No game state available';
+                return;
+            }
+
+            let html = `
+                <div><strong>Status:</strong> ${gameState.gameState?.status || 'Unknown'}</div>
+                <div><strong>Current Player:</strong> ${gameState.gameState?.currentPlayer || 'None'}</div>
+                <div><strong>Players:</strong> 
+            `;
+            
+            if (gameState.gameState?.players) {
+                gameState.gameState.players.forEach(playerId => {
+                    const isCurrent = playerId === gameState.gameState.currentPlayer;
+                    html += `<span class="player ${isCurrent ? 'current-player' : ''}">${playerId}</span>`;
+                });
+            }
+            
+            html += '</div>';
+            
+            if (gameState.playerData) {
+                html += '<div><strong>Player Data:</strong><ul>';
+                Object.entries(gameState.playerData).forEach(([playerId, data]) => {
+                    html += `<li>Player ${playerId}: $${data.money}, Position: ${data.position}${data.inJail ? ' (JAIL)' : ''}</li>`;
+                });
+                html += '</ul></div>';
+            }
+            
+            if (gameState.properties) {
+                html += '<div><strong>Properties:</strong><ul>';
+                Object.entries(gameState.properties).forEach(([propertyId, ownerId]) => {
+                    html += `<li>Property ${propertyId}: Owned by ${ownerId}</li>`;
+                });
+                html += '</ul></div>';
+            }
+            
+            stateDiv.innerHTML = html;
+        }
+
+        function connect() {
+            const serverUrl = document.getElementById('serverUrl').value;
+            socket = io(serverUrl);
+            
+            socket.on('connect', () => {
+                log('Connected to server');
+            });
+            
+            socket.on('disconnect', () => {
+                log('Disconnected from server');
+            });
+            
+            socket.on('gameCreated', (data) => {
+                log(`Game created: ${JSON.stringify(data)}`);
+                currentGameId = data.gameId;
+                currentUserId = data.hostUserId;
+                gameState = data;
+                updateStateDisplay();
+            });
+            
+            socket.on('playerJoined', (data) => {
+                log(`Player joined: ${JSON.stringify(data)}`);
+                gameState = data;
+                updateStateDisplay();
+            });
+            
+            socket.on('gameStarted', (data) => {
+                log(`Game started: ${JSON.stringify(data)}`);
+                gameState = data;
+                updateStateDisplay();
+            });
+            
+            socket.on('diceRolled', (data) => {
+                log(`Dice rolled: ${JSON.stringify(data)}`);
+            });
+            
+            socket.on('propertyAvailable', (data) => {
+                log(`Property available: ${JSON.stringify(data)}`);
+            });
+            
+            socket.on('propertyBought', (data) => {
+                log(`Property bought: ${JSON.stringify(data)}`);
+            });
+            
+            socket.on('rentPaid', (data) => {
+                log(`Rent paid: ${JSON.stringify(data)}`);
+            });
+            
+            socket.on('turnChanged', (data) => {
+                log(`Turn changed: ${JSON.stringify(data)}`);
+                gameState = data;
+                updateStateDisplay();
+            });
+            
+            socket.on('playerLeft', (data) => {
+                log(`Player left: ${JSON.stringify(data)}`);
+                gameState = data;
+                updateStateDisplay();
+            });
+            
+            socket.on('gameEnded', (data) => {
+                log(`Game ended: ${JSON.stringify(data)}`);
+                currentGameId = null;
+                currentUserId = null;
+                gameState = null;
+                updateStateDisplay();
+            });
+            
+            socket.on('chanceCardDrawn', (data) => {
+                log(`Chance card drawn: ${JSON.stringify(data)}`);
+            });
+            
+            socket.on('propertyTraded', (data) => {
+                log(`Property traded: ${JSON.stringify(data)}`);
+            });
+            
+            socket.on('gameState', (data) => {
+                log(`Game state received: ${JSON.stringify(data)}`);
+                gameState = data;
+                updateStateDisplay();
+            });
+            
+            socket.on('gameNotFound', (data) => {
+                log(`Game not found: ${JSON.stringify(data)}`);
+            });
+            
+            socket.on('playerInJail', (data) => {
+                log(`Player in jail: ${JSON.stringify(data)}`);
+            });
+        }
+
+        function disconnect() {
+            if (socket) {
+                socket.disconnect();
+                socket = null;
+            }
+        }
+
+        function createGame() {
+            if (!socket) {
+                log('Not connected to server');
+                return;
+            }
+            const gameId = parseInt(document.getElementById('gameId').value);
+            const userId = parseInt(document.getElementById('userId').value);
+            socket.emit('createGame', { gameId, hostUserId: userId });
+            log(`Creating game ${gameId} with host ${userId}`);
+        }
+
+        function joinGame() {
+            if (!socket) {
+                log('Not connected to server');
+                return;
+            }
+            const gameId = parseInt(document.getElementById('gameId').value);
+            const userId = parseInt(document.getElementById('userId').value);
+            socket.emit('joinGame', { gameId, userId });
+            log(`Joining game ${gameId} as user ${userId}`);
+        }
+
+        function startGame() {
+            if (!socket) {
+                log('Not connected to server');
+                return;
+            }
+            const gameId = parseInt(document.getElementById('gameId').value);
+            const userId = parseInt(document.getElementById('userId').value);
+            socket.emit('startGame', { gameId, userId });
+            log(`Starting game ${gameId} as user ${userId}`);
+        }
+
+        function leaveGame() {
+            if (!socket) {
+                log('Not connected to server');
+                return;
+            }
+            const gameId = parseInt(document.getElementById('gameId').value);
+            const userId = parseInt(document.getElementById('userId').value);
+            socket.emit('leaveGame', { gameId, userId });
+            log(`Leaving game ${gameId} as user ${userId}`);
+        }
+
+        function rollDice() {
+            if (!socket) {
+                log('Not connected to server');
+                return;
+            }
+            const gameId = parseInt(document.getElementById('gameId').value);
+            const userId = parseInt(document.getElementById('userId').value);
+            socket.emit('rollDice', { gameId, userId });
+            log(`Rolling dice for game ${gameId} as user ${userId}`);
+        }
+
+        function endTurn() {
+            if (!socket) {
+                log('Not connected to server');
+                return;
+            }
+            const gameId = parseInt(document.getElementById('gameId').value);
+            const userId = parseInt(document.getElementById('userId').value);
+            socket.emit('endTurn', { gameId, userId });
+            log(`Ending turn for game ${gameId} as user ${userId}`);
+        }
+
+        function buyProperty() {
+            if (!socket) {
+                log('Not connected to server');
+                return;
+            }
+            const gameId = parseInt(document.getElementById('gameId').value);
+            const userId = parseInt(document.getElementById('userId').value);
+            const propertyId = parseInt(document.getElementById('propertyId').value);
+            socket.emit('buyProperty', { gameId, userId, propertyId });
+            log(`Buying property ${propertyId} for game ${gameId} as user ${userId}`);
+        }
+
+        function takeChance() {
+            if (!socket) {
+                log('Not connected to server');
+                return;
+            }
+            const gameId = parseInt(document.getElementById('gameId').value);
+            const userId = parseInt(document.getElementById('userId').value);
+            socket.emit('takeChance', { gameId, userId });
+            log(`Taking chance for game ${gameId} as user ${userId}`);
+        }
+
+        function tradeProperty() {
+            if (!socket) {
+                log('Not connected to server');
+                return;
+            }
+            const gameId = parseInt(document.getElementById('gameId').value);
+            const userId = parseInt(document.getElementById('userId').value);
+            const propertyId = parseInt(document.getElementById('propertyId').value);
+            const targetUserId = parseInt(document.getElementById('targetUserId').value);
+            socket.emit('tradeProperty', { 
+                gameId, 
+                userId, 
+                propertyId, 
+                originUserId: userId, 
+                targetUserId 
+            });
+            log(`Trading property ${propertyId} from user ${userId} to user ${targetUserId} in game ${gameId}`);
+        }
+
+        function getGameState() {
+            if (!socket) {
+                log('Not connected to server');
+                return;
+            }
+            const gameId = parseInt(document.getElementById('gameId').value);
+            socket.emit('getGameState', { gameId });
+            log(`Getting game state for game ${gameId}`);
+        }
+    </script>
+</body>
+</html> 
